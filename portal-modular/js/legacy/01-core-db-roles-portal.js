@@ -8612,7 +8612,7 @@ if (db.rolePermissions && currentUser && db.rolePermissions[(currentUser.role||'
                         <div class="flex flex-col  justify-between items-start lg:items-center gap-4">
                             <h3 class="font-semibold text-lg">Categorías</h3>
                             <div class="flex flex-wrap items-center gap-2">
-                                <select data-bx-change="a232" class="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
+                                ${acCampoBusqueda('cats-grid', 'Buscar categoría o descripción…')} <select data-bx-change="a232" class="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
                                     <option value="all" ${filtroTipo==='all'?'selected':''}>Todos los tipos</option>
                                     ${['Capacitación Comercial','Capacitación Administrativa','curso','certificacion','capacitacion','taller'].map(t=>`<option value="${t}" ${filtroTipo===t?'selected':''}>${t.charAt(0).toUpperCase()+t.slice(1)}</option>`).join('')}
                                 </select>
@@ -8732,8 +8732,8 @@ if (db.rolePermissions && currentUser && db.rolePermissions[(currentUser.role||'
             const canEdit = hasRole(currentUser, ['admin', 'maestro', 'gm', 'capacitador']);
             return `
                 <div class="bg-white rounded-xl shadow-sm border border-slate-200">
-                    <div class="p-4 sm:p-6 border-b flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                        <h3 class="font-semibold text-lg">Lecciones</h3>
+                    <div class="p-4 sm:p-6 border-b flex flex-col sm:flex-row sm:flex-wrap justify-between items-start sm:items-center gap-3">
+                        <h3 class="font-semibold text-lg">Lecciones</h3>${acCampoBusqueda('lessons-tbody', 'Buscar lección o categoría…')} 
                         <div class="flex items-center gap-3 w-full sm:w-auto">
                             <div class="relative flex-1 sm:flex-none">
                                 <select id="lesson-category-filter" data-bx-change="a240" class="appearance-none pl-9 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-white w-full sm:w-56 text-slate-900">
@@ -9385,12 +9385,12 @@ function renderGlossary() {
         });
     });
     return `<div class="bg-white p-6 rounded-xl shadow-sm">
-        <div class="flex justify-between items-center mb-4">
+        <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
             <h3 class="text-xl font-semibold flex items-center gap-2"><i class="fas fa-chart-pie text-indigo-600"></i> Kardex de Capacitación</h3>
-            <div class="flex items-center gap-3">
+            <div class="flex flex-wrap items-center gap-3">
                 <div class="text-sm text-slate-500">${alumnos.length} alumnos · ${db.lessons.length} lecciones</div>
                 <!-- FASE 1 - PDF REAL -->
-                <button data-bx-click="a266" class="px-3 py-1.5 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 flex items-center gap-1.5 shadow-sm"><i class="fas fa-file-pdf"></i> Exportar PDF</button>
+                ${acCampoBusqueda('reports-tbody', 'Buscar alumno, lección o estado…')} <button data-bx-click="a266" class="px-3 py-1.5 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700 flex items-center gap-1.5 shadow-sm"><i class="fas fa-file-pdf"></i> Exportar PDF</button>
             </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4 p-4 bg-slate-50 rounded-lg border border-slate-200">
@@ -10991,8 +10991,8 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
                             <i class="fas fa-plus mr-2"></i>Nuevo Examen
                         </button>
                     </div>
-                    <div class="mb-4">
-                        <select id="filter-exam-cat" data-bx-change="a312" class="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
+                    <div class="mb-4 flex flex-wrap items-center gap-3">
+                        ${acCampoBusqueda('exams-list', 'Buscar examen o categoría…')} <select id="filter-exam-cat" data-bx-change="a312" class="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
                             <option value="all">Todas las categorías</option>
                             ${db.categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
                         </select>
@@ -12348,10 +12348,10 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
             if (filtroPlan) {
                 gens = gens.filter(g => g.planId === filtroPlan);
             }
-            return `<div class="flex items-center justify-between mb-6">
+            return `<div class="flex flex-wrap items-center justify-between gap-3 mb-6">
                 <h2 class="text-2xl font-bold">Generaciones</h2>
-                <div class="flex items-center gap-3">
-                    <select data-bx-change="a354" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
+                <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                    ${acCampoBusqueda('ac-generaciones-lista', 'Buscar generación, plan o estado…')} <select data-bx-change="a354" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
                         <option value="all" ${filtroTipo==='all'?'selected':''}>Todos los tipos</option>
                         ${['Capacitación Comercial','Capacitación Administrativa','curso','certificacion','capacitacion','taller'].map(t=>`<option value="${t}" ${filtroTipo===t?'selected':''}>${t.charAt(0).toUpperCase()+t.slice(1)}</option>`).join('')}
                     </select>
@@ -12362,7 +12362,7 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
                     ${canEdit?`<button data-bx-click="a356" class="px-4 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 flex items-center gap-2"><i class="fas fa-plus"></i> Nueva Generación</button>`:''}
                 </div>
             </div>
-            <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div id="ac-generaciones-lista" class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
                 ${gens.map(g => {
                     const groupsCount = db.groups.filter(gr => gr.generationId === g.id).length;
                     const studentsCount = db.enrollments.filter(e => e.generationId === g.id).length;
@@ -12400,17 +12400,17 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
             const canEdit = puedeGestionarCatalogoAcademia(currentUser);
             const filtro = window.filtroPlanTipo || 'all';
             const planesFiltrados = filtro === 'all' ? db.planes : db.planes.filter(p => p.tipo === filtro);
-            return `<div class="flex items-center justify-between mb-6">
+            return `<div class="flex flex-wrap items-center justify-between gap-3 mb-6">
                 <h2 class="text-2xl font-bold">Formación Académica</h2>
-                <div class="flex items-center gap-3">
-                    <select data-bx-change="a362" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
+                <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                    ${acCampoBusqueda('ac-formacion-lista', 'Buscar plan o capacitación…')} <select data-bx-change="a362" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
                         <option value="all" ${filtro==='all'?'selected':''}>Todos los tipos</option>
                         ${['Capacitación Comercial','Capacitación Administrativa','curso','certificacion','capacitacion','taller'].map(t=>`<option value="${t}" ${filtro===t?'selected':''}>${t.charAt(0).toUpperCase()+t.slice(1)}</option>`).join('')}
                     </select>
                     ${canEdit?`<button data-bx-click="a363" class="px-4 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 flex items-center gap-2"><i class="fas fa-plus"></i> Crear Plan</button>`:''}
                 </div>
             </div>
-            <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div id="ac-formacion-lista" class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
                 ${planesFiltrados.map(p => {
                     const gensCount = db.generations.filter(g=>g.planId===p.id).length;
                     return `<div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -12641,6 +12641,49 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
         function puedeGestionarCatalogoAcademia(u) {
             return hasRole(u, ['admin', 'gm', 'desarrollador', 'maestro', 'capacitador']);
         }
+                /* --- Búsqueda de texto directo en las listas de Academia ------------
+         * El campo lleva data-ac-filtro con el id del contenedor y filtra sus
+         * hijos por el texto visible. No vuelve a pintar la vista, así el
+         * cursor no pierde el foco al escribir. Los filtros por select siguen
+         * usando display inline y esto usa la clase .hidden: se combinan en
+         * vez de pisarse. */
+        function acNormalizar(texto) {
+            return String(texto == null ? '' : texto).toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        function acCampoBusqueda(contenedorId, placeholder) {
+            const ph = placeholder || 'Buscar…';
+            return '<div class="relative w-full sm:w-64">'
+                + '<input type="text" data-bx-input="g:acFiltrarLista" data-ac-filtro="' + psEscape(contenedorId) + '" placeholder="' + psEscape(ph) + '" aria-label="' + psEscape(ph) + '" class="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm bg-white text-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none">'
+                + '<i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>'
+                + '</div>';
+        }
+        function acFiltrarLista() {
+            const contenedor = document.getElementById(this.getAttribute('data-ac-filtro') || '');
+            if (!contenedor) return;
+            const consulta = acNormalizar(this.value).trim();
+            const hijos = Array.prototype.slice.call(contenedor.children)
+                .filter(n => !n.hasAttribute('data-ac-aviso'));
+            let visibles = 0;
+            hijos.forEach(nodo => {
+                const coincide = !consulta || acNormalizar(nodo.textContent).indexOf(consulta) !== -1;
+                nodo.classList.toggle('hidden', !coincide);
+                if (coincide) visibles++;
+            });
+            if (contenedor.tagName !== 'TBODY') {
+                let aviso = document.getElementById(contenedor.id + '-vacio');
+                if (!aviso) {
+                    aviso = document.createElement('div');
+                    aviso.id = contenedor.id + '-vacio';
+                    aviso.setAttribute('data-ac-aviso', '');
+                    aviso.className = 'col-span-full text-center py-8 text-slate-500';
+                    contenedor.appendChild(aviso);
+                }
+                const sinResultados = !!consulta && hijos.length > 0 && visibles === 0;
+                aviso.textContent = sinResultados ? 'Sin resultados para «' + this.value.trim() + '».' : '';
+                aviso.classList.toggle('hidden', !sinResultados);
+            }
+        }
         function renderGroups() {
             // PATCH GM 2026-10: GM tiene acceso total a Academia (mismos permisos que maestro/capacitador)
             const canEdit = puedeGestionarAcademia(currentUser);
@@ -12649,10 +12692,10 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
             let grupos = db.groups;
             if (filtroGen) grupos = grupos.filter(gr => gr.generationId === filtroGen);
             if (filtroTutor) grupos = grupos.filter(gr => gr.tutorId === filtroTutor);
-            return `<div class="flex items-center justify-between mb-6">
+            return `<div class="flex flex-wrap items-center justify-between gap-3 mb-6">
                 <h2 class="text-2xl font-bold">Grupos</h2>
-                <div class="flex items-center gap-3">
-                    <select data-bx-change="a369" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
+                <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                    ${acCampoBusqueda('ac-grupos-lista', 'Buscar grupo, generación o tutor…')} <select data-bx-change="a369" class="px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-900">
                         <option value="">Todas las generaciones</option>
                         ${db.generations.map(g=>`<option value="${g.id}" ${filtroGen===g.id?'selected':''}>${g.name}</option>`).join('')}
                     </select>
@@ -12665,7 +12708,7 @@ ${isGM(currentUser) || user?.role==='gm' ? `<option value="gm" ${user?.role==='g
             </div>
             <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <table class="w-full"><thead class="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th class="px-4 py-3">Grupo</th><th class="px-4 py-3">Generación</th><th class="px-4 py-3">Tutor</th><th class="px-4 py-3">Alumnos</th><th class="px-4 py-3">Horario</th><th class="px-4 py-3"></th></tr></thead>
-                <tbody class="divide-y divide-slate-100">${grupos.map(gr=>{
+                <tbody id="ac-grupos-lista" class="divide-y divide-slate-100">${grupos.map(gr=>{
                     const gen = db.generations.find(g=>g.id===gr.generationId);
                 const plan = db.planes.find(p=>p.id===gen?.planId);
                     const tutor = db.users.find(u=>u.id===gr.tutorId);
@@ -13896,13 +13939,13 @@ END:VCALENDAR`;
             const isTeacher = ['admin','gm','desarrollador','maestro','capacitador','agencia'].includes(currentUser.role);
             if (isTeacher) {
                 const tasks = db.tasks.sort((a,b)=> new Date(b.createdAt) - new Date(a.createdAt));
-                return `<div class="flex items-center justify-between mb-6">
+                return `<div class="flex flex-wrap items-center justify-between gap-3 mb-6">
                     <div><h2 class="text-2xl font-bold">Tareas</h2><p class="text-slate-500 text-sm">Crea y califica entregas vinculadas a lecciones</p></div>
-                    <button data-bx-click="a396" class="px-4 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 flex items-center gap-2"><i class="fas fa-plus"></i> Nueva Tarea</button>
+                    ${acCampoBusqueda('ac-tareas-lista', 'Buscar tarea, lección o categoría…')} <button data-bx-click="a396" class="px-4 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 flex items-center gap-2"><i class="fas fa-plus"></i> Nueva Tarea</button>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                     <table class="w-full"><thead class="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th class="px-4 py-3">Tarea</th><th class="px-4 py-3">Lección</th><th class="px-4 py-3">Entregas</th><th class="px-4 py-3">Pendientes</th><th class="px-4 py-3"></th></tr></thead>
-                    <tbody class="divide-y">${tasks.map(t=>{
+                    <tbody id="ac-tareas-lista" class="divide-y">${tasks.map(t=>{
                         const lesson = db.lessons.find(l=>l.id===t.lessonId);
                         const cat = db.categories.find(c=>c.id===t.categoryId);
                         const subs = db.taskSubmissions.filter(s=>s.taskId===t.id);
