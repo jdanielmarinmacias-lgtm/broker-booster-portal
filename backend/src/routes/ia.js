@@ -285,16 +285,34 @@ module.exports = (store, config) => {
         });
       }
 
+      /* Respaldo: si la clave propia guardada fue rechazada (revocada, rotada
+       * o sin saldo), se reintenta UNA vez con la del portal. Antes, una clave
+       * personal caducada dejaba sin IA a Gu-IA, al comparador y a Práctica
+       * para siempre, aunque el servidor tuviera una clave buena. */
+      if (propia && salida && !salida.ok
+        && (salida.status === 401 || salida.status === 403)
+        && (iaGateway.activo(config) || !!config.groqApiKey)) {
+        console.warn('[ia] la clave propia del usuario fue rechazada; se usa la del portal');
+        try {
+          const respaldo = await proveedor(cuerpo, config.groqApiKey, config);
+          if (respaldo && respaldo.ok) salida = respaldo;
+        } catch (e) { /* se conserva el rechazo original */ }
+      }
+
       if (!salida.ok) {
         /* 401/403 del proveedor = clave inválida o revocada: no es culpa del
          * usuario y no debe consumirle cupo. */
         await devolverCupo(cupo.reservas);
         if (salida.status === 401 || salida.status === 403) {
           console.error('[ia] el proveedor rechazó la clave:', salida.status);
+          /* El detalle del proveedor dice si fue clave inválida, revocada o
+           * sin permiso; sin él, el aviso genérico no dejaba diagnosticar. */
+          const detalle = (salida.json && salida.json.error && salida.json.error.message) || '';
           return res.status(503).json({
             ok: false,
             error: propia
               ? 'Tu API key no es válida o no tiene saldo: revísala en Práctica → Config IA'
+                + (detalle ? ' (' + String(detalle).slice(0, 140) + ')' : '')
               : 'IA no disponible: la clave del servidor no es válida',
           });
         }
