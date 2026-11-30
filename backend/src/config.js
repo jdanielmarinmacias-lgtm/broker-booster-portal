@@ -23,7 +23,9 @@ module.exports = {
     ? path.resolve(process.env.DATA_DIR)
     : path.join(__dirname, '..', 'data'),
   sessionTtlMs: Number(process.env.SESSION_TTL_HOURS || 12) * 3600 * 1000,
-  seedPassword: process.env.SEED_PASSWORD || 'Cambiar123*',
+  /* Sin valor por defecto: la clave inicial de las cuentas semilla debe
+   * definirse en el entorno (.env o Vercel). */
+  seedPassword: process.env.SEED_PASSWORD || null,
   cookieSecure: String(process.env.COOKIE_SECURE || 'false') === 'true',
   /* IA del portal (Groq). Viene de GROQ_API_KEY (env en Vercel o .env local).
    * NUNCA se escribe la clave en el código (GitHub Push Protection) ni en

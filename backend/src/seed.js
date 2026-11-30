@@ -17,6 +17,7 @@ const SEEDS = [
 ];
 
 async function seed(store, seedPassword) {
+  if (!seedPassword) throw new Error('Define SEED_PASSWORD antes de sembrar la base.');
   await store.init();
   const data = store.get();
   if (Array.isArray(data.users) && data.users.length > 0) {

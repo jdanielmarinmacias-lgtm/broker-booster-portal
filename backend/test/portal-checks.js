@@ -309,6 +309,17 @@ describe('Mis Clientes', () => {
     assert.ok(/renderEvidenciaPdf/.test(bloque), 'los PDF deben pintarse con PDF.js en canvas');
   });
 
+  it('borrar un cliente marca la lápida antes de guardar y no reaparece', () => {
+    const inicio = src.indexOf('function borrarCliente(id)');
+    assert.ok(inicio > -1, 'no se encontró borrarCliente');
+    const fin = src.indexOf('function editarCliente', inicio);
+    const bloque = src.slice(inicio, fin > inicio ? fin : inicio + 3000);
+    const lapida = bloque.indexOf("borrarExplicito('clientes'");
+    assert.ok(lapida > -1, 'borrarCliente debe registrar la lápida de clientes (si no, el cliente vuelve al recargar)');
+    assert.ok(bloque.indexOf('saveDB()') > lapida, 'la lápida debe marcarse antes de saveDB() para que el sync no resucite el cliente');
+    assert.ok(/borrarExplicito\('siniestros'/.test(bloque), 'los siniestros vinculados también deben borrarse en el servidor');
+  });
+
   it('la evidencia nueva se sube a Storage en vez de guardarse como base64', () => {
     assert.ok(/async function prepararEvidenciaCliente/.test(src));
     assert.ok(/Media\.subir\(file, \{scope:'clientes'/.test(src), 'la evidencia debe subir al Storage con su extensión');
@@ -707,5 +718,66 @@ describe('Teo con el modelo de razonamiento', () => {
     const max = bloque.match(/max_tokens:\s*(\d+)/);
     assert.ok(max && Number(max[1]) >= 400, 'max_tokens debe dejar espacio para la respuesta');
     assert.match(bloque, /reasoning_effort:\s*'low'/);
+  });
+});
+
+/* ---- 11) Borrado y sincronización ------------------------------------ */
+
+describe('lápidas por fila (borrado lógico por registro)', () => {
+  const { lapidasDesdeFilas } = require(path.join(RAIZ, 'backend', 'src', 'adapters', 'supabase.js'));
+
+  it('reconstruye el mapa desde filas propias y desde el documento único antiguo', () => {
+    const filas = [
+      { collection: '_tombstones', doc_id: 'clientes:111', data: { collection: 'clientes', id: '111', at: 200 } },
+      { collection: '_tombstones', doc_id: 'siniestros:9', data: { collection: 'siniestros', id: '9', at: 300 } },
+    ];
+    assert.deepEqual(lapidasDesdeFilas(filas, { clientes: ['222'] }), {
+      clientes: ['222', '111'],
+      siniestros: ['9'],
+    });
+  });
+
+  it('no duplica un id presente en una fila y en el mapa antiguo', () => {
+    const filas = [{ doc_id: 'clientes:7', data: { collection: 'clientes', id: '7', at: 5 } }];
+    assert.deepEqual(lapidasDesdeFilas(filas, { clientes: ['7'] }), { clientes: ['7'] });
+  });
+
+  it('migra el mapa antiguo y deja las lápidas fuera del stale-delete', () => {
+    const fuente = fs.readFileSync(path.join(RAIZ, 'backend', 'src', 'adapters', 'supabase.js'), 'utf8');
+    assert.match(fuente, /lapidaLegadoPendiente/);
+    assert.match(fuente, /c !== TOMBSTONE_COLLECTION/);
+  });
+});
+
+describe('ids únicos', () => {
+  it('no repite ids en creación seguida (mismo milisegundo)', () => {
+    const db = require(path.join(RAIZ, 'backend', 'src', 'db.js'));
+    const ids = new Set();
+    for (let i = 0; i < 20000; i++) ids.add(db.newId());
+    assert.equal(ids.size, 20000);
+  });
+
+  it('el portal acuña ids con el generador único, no con Date.now()', () => {
+    const store = fs.readFileSync(path.join(RAIZ, 'portal-modular', 'js', 'core', 'store.js'), 'utf8');
+    const sync = fs.readFileSync(path.join(RAIZ, 'portal-modular', 'js', 'core', 'sync.js'), 'utf8');
+    assert.match(store, /window\.__bbNewId\s*=\s*bbNewId/);
+    assert.doesNotMatch(sync, /id = Date\.now\(\) \+ Math\.floor/);
+  });
+});
+
+describe('purga de archivos al borrar (cascada)', () => {
+  const media = fs.readFileSync(path.join(RAIZ, 'backend', 'src', 'routes', 'media.js'), 'utf8');
+  const moduloD = fs.readFileSync(path.join(RAIZ, 'backend', 'campus-private', 'legacy', '04-modulo-d.js'), 'utf8');
+
+  it('expone DELETE /api/media y borra el objeto del bucket', () => {
+    assert.match(media, /api\.delete\('\/'/);
+    assert.match(media, /removeObjects\(\[ruta\]\)/);
+  });
+
+  it('borrarCliente purga foto y evidencia del cliente y sus expedientes', () => {
+    assert.ok(moduloD.indexOf('function archivosDeRegistros') > -1, 'falta archivosDeRegistros');
+    const bloque = moduloD.slice(moduloD.indexOf('function borrarCliente'), moduloD.indexOf('function editarCliente'));
+    assert.match(bloque, /__bbPurgarArchivos/);
+    assert.match(bloque, /archivosDeRegistros\(\[c\]\.concat\(relacionados\)\)/);
   });
 });

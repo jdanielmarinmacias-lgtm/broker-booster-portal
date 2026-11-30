@@ -4149,7 +4149,7 @@ function renderMisClientes(){
                 const evidencia = await prepararEvidenciaCliente(evidenciaFile);
                 
                 const nuevo = {
-                    id: Date.now(),
+                    id: (typeof window.__bbNewId === 'function' ? window.__bbNewId() : Date.now()),
                     agenteId: currentUser.id,
                     agenteNombre: currentUser.name,
                     fecha: new Date().toISOString(),
@@ -4897,6 +4897,26 @@ async function renderEvidenciaPdf(src, cont, nombre){
     }
 }
 
+/* Archivos del cliente y de sus expedientes (foto, evidencia/póliza, adjuntos):
+ * se purgan del Storage al borrar. Antes quedaban huérfanos para siempre en
+ * el bucket (espacio pagado y datos personales que sobrevivían al borrado). */
+function archivosDeRegistros(registros){
+    const salida = new Set();
+    const vistos = new Set();
+    (function walk(v, depth){
+        if(!v || depth > 4) return;
+        if(typeof v === 'string'){
+            if(/^https?:\/\/\S+\/portal-media\//.test(v) || /^\/uploads\//.test(v)) salida.add(v);
+            return;
+        }
+        if(typeof v !== 'object' || vistos.has(v)) return;
+        vistos.add(v);
+        Object.keys(v).forEach(function(k){ walk(v[k], depth + 1); });
+    });
+    (registros||[]).forEach(function(r){ walk(r, 0); });
+    return Array.from(salida);
+}
+
 function borrarCliente(id){
     try{
         const c = (db.clientes||[]).find(x=>String(x.id)===String(id));
@@ -4910,16 +4930,28 @@ function borrarCliente(id){
             ? '¿Borrar este cliente y sus '+relacionados.length+' expediente(s) de siniestros/cancelaciones? También se eliminarán sus avisos.'
             : '¿Borrar este cliente y sus avisos?';
         if(!confirm(mensaje)) return;
+        /* El sync no borra por ausencia local: la lápida se marca aquí, antes
+         * de guardar, o el cliente vuelve en la siguiente carga. */
         db.clientes = (db.clientes||[]).filter(x=>String(x.id)!==String(id));
+        if(window.borrarExplicito) window.borrarExplicito('clientes', id);
         if(relacionados.length){
             db.siniestros = sinDB().filter(x=>!ids.has(String(x.id)));
             sinOlvidarChecks(relacionados.map(s=>s.id));
+            if(window.borrarExplicito) relacionados.forEach(s=>window.borrarExplicito('siniestros', s.id));
         }
-        if(Array.isArray(db.notifications)) db.notifications = db.notifications.filter(n=>!sinNotificacionDeCliente(n,c,ids));
+        if(Array.isArray(db.notifications)){
+            const avisosFuera = db.notifications.filter(n=>sinNotificacionDeCliente(n,c,ids));
+            db.notifications = db.notifications.filter(n=>!avisosFuera.includes(n));
+            if(window.borrarExplicito) avisosFuera.forEach(n=>window.borrarExplicito('notifications', n.id));
+        }
         db.auditoria = db.auditoria||[];
         db.auditoria.push({id:Date.now(),tipo:'borrado_cliente',clienteId:id,usuarioId:currentUser.id,usuarioNombre:currentUser.name,fecha:new Date().toISOString(),antes:c,despues:null,siniestrosEliminados:relacionados.map(s=>s.id)});
         sinActualizarSnapshot();
         saveDB();
+        /* Purga de archivos: foto y evidencia del cliente y de sus
+         * expedientes de siniestros/cancelaciones. */
+        const archivos = archivosDeRegistros([c].concat(relacionados));
+        if(archivos.length && window.__bbPurgarArchivos) window.__bbPurgarArchivos(archivos);
         closeModal();
         render();
         if(window.showToast) showToast(relacionados.length?'Cliente y expedientes relacionados borrados':'Cliente borrado','success');

@@ -22,6 +22,20 @@
   var KEY = 'pepes_v3_db'; // espejo de DB_KEY del legacy (no redeclarar const)
   var saveTimer = null;
 
+  /* Id local único (ms × 1000 + contador). `Date.now()` a secas se repetía en
+   * dos registros creados en el mismo milisegundo y uno pisaba al otro al
+   * sincronizar; el contador desempata dentro del mismo ms. */
+  var bbSecuencia = Math.floor(Math.random() * 1000);
+  var bbUltimoId = 0;
+  function bbNewId() {
+    bbSecuencia = (bbSecuencia + 1) % 1000;
+    var ahora = Date.now() * 1000 + bbSecuencia;
+    // Estrictamente creciente: nunca repite id aunque el contador dé la vuelta.
+    bbUltimoId = ahora > bbUltimoId ? ahora : bbUltimoId + 1;
+    return bbUltimoId;
+  }
+  window.__bbNewId = bbNewId;
+
   function globals() {
     // Resuelve los globales del legacy (let/const a nivel de script clásico:
     // existen como bindings globales léxicos, NO como window.db — por eso
@@ -110,7 +124,7 @@
     },
     insert: function (name, record) {
       var col = this.collection(name);
-      if (record.id == null) record.id = Date.now() + Math.floor(Math.random() * 1000);
+      if (record.id == null) record.id = bbNewId();
       col.push(record);
       this.save();
       return record;
@@ -135,7 +149,7 @@
     audit: function (tipo, detalle) {
       var g = globals();
       var entry = Object.assign({
-        id: Date.now(),
+        id: bbNewId(),
         tipo: tipo,
         fecha: new Date().toISOString(),
         usuarioId: g.user ? g.user.id : null,

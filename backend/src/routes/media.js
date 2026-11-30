@@ -124,6 +124,59 @@ module.exports = (store, config) => {
     } catch (e) { next(e); }
   });
 
+  /* ---- 2b) Purgar un archivo (borrado en cascada) ----
+   * Al borrar un cliente o un expediente, su foto y su evidencia quedaban
+   * para siempre en el bucket: espacio pagado y datos personales que
+   * sobreviven al borrado. Aquí se borra el objeto y su fila `media` (con
+   * lápida, para que no vuelva en el siguiente pull).
+   * Local: borra el archivo de dataDir/uploads. */
+  api.delete('/', async (req, res, next) => {
+    try {
+      const url = String((req.body || {}).url || '').trim();
+      const ruta = rutaDeArchivo(url, (req.body || {}).path);
+      if (!ruta) return res.status(400).json({ ok: false, error: 'Falta el archivo a borrar' });
+      // ORDEN CRÍTICO: refrescar ANTES de mutar (ver routes/collections.js).
+      await store.refreshForWrite(['media', '_tombstones']);
+      const root = store.get();
+      const col = db.collection(root, 'media');
+      const rec = col.find((m) => m && (
+        (m.path && String(m.path) === ruta) || (url && m.url && String(m.url) === url)
+      )) || null;
+      const scope = (rec && rec.scope) || ruta.split('/')[0] || 'media';
+      /* Archivo registrado: solo quien lo subió o la autoridad de su área.
+       * Archivo sin registro (inline/ de versiones viejas): basta poder
+       * escribir en su scope, o los adjuntos legados nunca se podrían purgar. */
+      const autoridad = roles.hasRole(req.user, ['admin', 'gm', 'desarrollador', 'agencia']);
+      const propio = !!rec && rec.uploaderId !== undefined
+        && String(rec.uploaderId) === String(req.user.id);
+      if (!autoridad && !propio && !(!rec && roles.canWrite(req.user, scope))) {
+        return res.status(403).json({ ok: false, error: 'Sin permiso para borrar este archivo' });
+      }
+      let purgado = false;
+      if (ruta.startsWith('/uploads/')) {
+        /* path.basename acota el borrado a uploads/: una URL con `..` no puede
+         * salir de ahí (rutaDeArchivo ya la rechaza, esto es el segundo cerrojo). */
+        const destino = path.join(config.dataDir, 'uploads', path.basename(ruta));
+        purgado = fs.existsSync(destino);
+        if (purgado) await fs.promises.unlink(destino).catch(() => { purgado = false; });
+      } else if (useSupabase && await store.adapter.storageExists(ruta).catch(() => false)) {
+        await store.adapter.removeObjects([ruta]);
+        purgado = true;
+      }
+      if (rec) {
+        const id = String(rec.id);
+        root.media = col.filter((m) => String(m && m.id) !== id);
+        const lapidas = root._tombstones && typeof root._tombstones === 'object' ? root._tombstones : {};
+        const lista = Array.isArray(lapidas.media) ? lapidas.media : [];
+        if (!lista.includes(id)) lista.push(id);
+        root._tombstones = { ...lapidas, media: lista.slice(-2000) };
+        db.audit(root, 'borrado_media', req.user, { id, path: ruta });
+        await store.persistCollections(['media', '_tombstones', 'auditoria']);
+      }
+      res.json({ ok: true, purgado });
+    } catch (e) { next(e); }
+  });
+
   /* ---- 3) Subida multipart SOLO local (dev sin Supabase). En Vercel con
    * Supabase esta ruta responde 501: los bytes van directo al Storage. ---- */
   const uploadDir = () => {
@@ -173,6 +226,23 @@ module.exports = (store, config) => {
   r.use('/media', api);
   return r;
 };
+
+/* Ruta de Storage a partir de la URL pública del bucket o de /uploads/….
+ * Solo se aceptan rutas relativas sin `..`: nunca se borra un objeto ajeno
+ * por una URL que venga en el cuerpo. */
+function rutaDeArchivo(url, pathHint) {
+  const directa = String(pathHint || '').trim();
+  if (directa && !directa.includes('..') && !/^https?:/i.test(directa)) return directa.replace(/^\/+/, '');
+  const s = String(url || '').trim();
+  if (!s) return '';
+  const marca = s.indexOf('/portal-media/');
+  if (marca !== -1) {
+    const ruta = decodeURIComponent(s.slice(marca + '/portal-media/'.length).split(/[?#]/)[0]);
+    return ruta.includes('..') ? '' : ruta;
+  }
+  if (s.startsWith('/uploads/')) return s.includes('..') ? '' : s;
+  return '';
+}
 
 /* Huella normalizada (SHA-256 hex) o null si no es válida. */
 function normalizarHash(valor) {

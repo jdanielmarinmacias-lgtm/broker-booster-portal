@@ -19,7 +19,7 @@ Variables (copiar `.env.example` a `.env`): `PORT`, `DATA_DIR`, `SESSION_TTL_HOU
 ## Credenciales bootstrap
 
 Los 7 usuarios semilla (`gmteo`, `gmmarin`, `gmvillegas`, `admin`, `maestro`,
-`alumno`, `editor`) nacen con la clave de `SEED_PASSWORD` (default **`Cambiar123*`**)
+`alumno`, `editor`) nacen con la clave de `SEED_PASSWORD` (sin valor por defecto: hay que definirla)
 en hash scrypt + `mustChangePassword=true`: al primer ingreso el portal exige
 rotarla (mínimo 8 caracteres). Cambia `SEED_PASSWORD` antes de producción.
 

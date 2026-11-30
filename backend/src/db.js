@@ -31,7 +31,20 @@ function collection(db, name) {
   return db[name];
 }
 
-const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+/* Id único y monótono dentro del proceso: ms × 1000 + contador. Antes era
+ * ms × 1000 + aleatorio(1000), así que dos registros creados en el mismo
+ * milisegundo podían compartir id y uno pisaba al otro al sincronizar. El
+ * arranque aleatorio separa las instancias que crean en el mismo ms. */
+let idSecuencia = Math.floor(Math.random() * 1000);
+let idUltimo = 0;
+const newId = () => {
+  idSecuencia = (idSecuencia + 1) % 1000;
+  const ahora = Date.now() * 1000 + idSecuencia;
+  // Estrictamente creciente: aunque se acabe el contador del milisegundo, el
+  // id nunca se repite dentro de este proceso.
+  idUltimo = ahora > idUltimo ? ahora : idUltimo + 1;
+  return idUltimo;
+};
 const byId = (col, id) => col.find((x) => String(x.id) === String(id)) || null;
 
 /* Copia segura de usuario para respuestas API: SIN password ni hash. */

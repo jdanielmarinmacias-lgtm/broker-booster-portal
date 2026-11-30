@@ -56,6 +56,55 @@ const fromUserRow = (r) => ({
 
 const MEDIA_BUCKET = 'portal-media';
 
+/* ---- Lápidas por fila (borrado lógico por registro) ----
+ * Un registro borrado se guarda como SU PROPIA fila en `documents`
+ * (`collection='_tombstones'`, `doc_id='<colección>:<id>'`). Antes el mapa
+ * completo vivía en un único documento `__object__`: dos equipos borrando a
+ * la vez se pisaban (última escritura gana sobre TODO el mapa) y una lectura
+ * atrasada podía perder borrados recientes. En memoria se conserva la forma
+ * `{ colección: [ids] }` que ya usan las rutas. */
+const TOMBSTONE_COLLECTION = '_tombstones';
+const MAX_LAPIDAS_POR_COLECCION = 20000;
+
+/* Reconstruye `{ colección: [ids] }` desde las filas propias y, si aún existe,
+ * desde el mapa antiguo (una sola fila `__object__`). Deduplica y conserva el
+ * borrado más reciente de cada id. */
+function lapidasDesdeFilas(filas, legado) {
+  const porCol = new Map();
+  const push = (col, id, at) => {
+    const c = String(col || '');
+    const i = String(id === undefined || id === null ? '' : id);
+    if (!c || !i) return;
+    if (!porCol.has(c)) porCol.set(c, new Map());
+    const mapa = porCol.get(c);
+    const prev = mapa.get(i);
+    const ts = Number(at) || 0;
+    if (!prev || ts >= prev.at) mapa.set(i, { id: i, at: ts });
+  };
+  if (legado && typeof legado === 'object') {
+    for (const [col, ids] of Object.entries(legado)) {
+      if (Array.isArray(ids)) ids.forEach((id) => push(col, id, 0));
+    }
+  }
+  for (const fila of filas || []) {
+    const d = fila && fila.data;
+    if (!d || typeof d !== 'object') continue;
+    const docId = String((fila && fila.doc_id) || '');
+    const corte = docId.indexOf(':');
+    push(
+      d.collection || (corte > 0 ? docId.slice(0, corte) : ''),
+      d.id !== undefined ? d.id : (corte > 0 ? docId.slice(corte + 1) : ''),
+      d.at
+    );
+  }
+  const out = {};
+  for (const [col, mapa] of porCol) {
+    out[col] = [...mapa.values()].sort((a, b) => a.at - b.at)
+      .slice(-MAX_LAPIDAS_POR_COLECCION).map((x) => x.id);
+  }
+  return out;
+}
+
 function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
   const sb = createClient(url, serviceKey, { auth: { persistSession: false } });
 
@@ -66,6 +115,12 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
    * statement_timeout del Postgres). */
   const savedHash = new Map(); // 'collection∅doc_id' -> sha1(JSON(data))
   const h1 = (v) => crypto.createHash('sha1').update(JSON.stringify(v)).digest('hex');
+  /* Marca de tiempo de cada lápida ya persistida: sin esto, cada guardado
+   * inventaría un `at` nuevo y volvería a subir todas las lápidas. */
+  const lapidaAt = new Map(); // '<colección>:<id>' -> ms
+  /* El mapa antiguo de lápidas (fila `__object__`) se migra a filas propias y
+   * se retira en el primer guardado que toque `_tombstones`. */
+  let lapidaLegadoPendiente = false;
 
   /* Resiliencia: la instancia de Postgres (free tier) sufre picos de latencia
    * y corta statements largos con "statement timeout". Reintentamos las
@@ -151,11 +206,17 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
     let from = 0;
     const PAGE = 1000;
     const usersPromise = sb.from('app_users').select('*');
+    const lapidasFilas = [];
     for (;;) {
       const { data, error } = await sb.from('documents').select('collection,doc_id,data')
         .neq('collection', 'auditoria').neq('collection', 'iaClaves').range(from, from + PAGE - 1);
       if (error) throw new Error('Supabase documents: ' + error.message);
       for (const row of data) {
+        // Cada lápida es una fila propia (ver lapidasDesdeFilas).
+        if (row.collection === TOMBSTONE_COLLECTION && row.doc_id !== '__object__') {
+          lapidasFilas.push(row);
+          continue;
+        }
         if (row.doc_id === '__object__') {
           // Colección-objeto (settings/autoHub/inmPublica/…): data IS el objeto.
           objects[row.collection] = row.data || {};
@@ -168,6 +229,17 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
       }
       if (data.length < PAGE) break;
       from += PAGE;
+    }
+    /* Lápidas: filas propias + el mapa antiguo si aún existe. */
+    const lapidasLegado = objects[TOMBSTONE_COLLECTION];
+    if (lapidasFilas.length || lapidasLegado) {
+      out[TOMBSTONE_COLLECTION] = lapidasDesdeFilas(lapidasFilas, lapidasLegado);
+      for (const fila of lapidasFilas) {
+        lapidaAt.set(String(fila.doc_id), Number((fila.data || {}).at) || 0);
+        savedHash.set(TOMBSTONE_COLLECTION + '∅' + fila.doc_id, h1(fila.data || {}));
+      }
+      if (lapidasLegado) lapidaLegadoPendiente = true;
+      delete objects[TOMBSTONE_COLLECTION];
     }
     // El objeto gana si hubiera filas mixtas (colección migrada de array→objeto).
     for (const [c, v] of Object.entries(objects)) out[c] = v;
@@ -207,6 +279,7 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
       let from = 0;
       const PAGE = 1000;
       const objects = {};
+      const lapidasFilas = [];
       for (;;) {
         const { data, error } = await sb.from('documents')
           .select('collection,doc_id,data')
@@ -214,6 +287,10 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
           .range(from, from + PAGE - 1);
         if (error) throw new Error('Supabase loadCollections: ' + error.message);
         for (const row of data) {
+          if (row.collection === TOMBSTONE_COLLECTION && row.doc_id !== '__object__') {
+            lapidasFilas.push(row);
+            continue;
+          }
           if (row.doc_id === '__object__') {
             objects[row.collection] = row.data || {};
             savedHash.set(row.collection + '∅__object__', h1(row.data || {}));
@@ -225,6 +302,16 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
         }
         if (data.length < PAGE) break;
         from += PAGE;
+      }
+      const lapidasLegado = objects[TOMBSTONE_COLLECTION];
+      if (lapidasFilas.length || lapidasLegado) {
+        out[TOMBSTONE_COLLECTION] = lapidasDesdeFilas(lapidasFilas, lapidasLegado);
+        for (const fila of lapidasFilas) {
+          lapidaAt.set(String(fila.doc_id), Number((fila.data || {}).at) || 0);
+          savedHash.set(TOMBSTONE_COLLECTION + '∅' + fila.doc_id, h1(fila.data || {}));
+        }
+        if (lapidasLegado) lapidaLegadoPendiente = true;
+        delete objects[TOMBSTONE_COLLECTION];
       }
       for (const [c, v] of Object.entries(objects)) out[c] = v;
     }
@@ -457,7 +544,7 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
     const seenRows = new Map();
     for (const [collection, items] of Object.entries(obj || {})) {
       if (!wanted.has(collection)) continue;
-      if (collection === 'users') continue;
+      if (collection === 'users' || collection === TOMBSTONE_COLLECTION) continue;
       if (Array.isArray(items)) {
         for (const item of items) {
           const doc_id = String(item.id ?? Date.now());
@@ -470,6 +557,34 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
         // Colección-objeto: UNA fila con el objeto completo (sin id que quitar).
         seenRows.set(collection + '∅__object__', { collection, doc_id: '__object__', updated_at: new Date().toISOString(), data: items });
       }
+    }
+    /* Lápidas: una fila por registro borrado. Son append-only: nunca se borran
+     * por ausencia, que es justo el punto del borrado lógico. */
+    if (wanted.has(TOMBSTONE_COLLECTION)) {
+      const mapa = (obj && obj[TOMBSTONE_COLLECTION] && typeof obj[TOMBSTONE_COLLECTION] === 'object')
+        ? obj[TOMBSTONE_COLLECTION] : {};
+      const ahora = Date.now();
+      for (const [col, ids] of Object.entries(mapa)) {
+        if (!Array.isArray(ids)) continue;
+        for (const id of ids) {
+          const doc_id = String(col) + ':' + String(id);
+          seenRows.set(TOMBSTONE_COLLECTION + '∅' + doc_id, {
+            collection: TOMBSTONE_COLLECTION,
+            doc_id,
+            updated_at: new Date().toISOString(),
+            data: { collection: String(col), id: String(id), at: lapidaAt.get(doc_id) || ahora },
+          });
+        }
+      }
+    }
+    /* Una lápida manda sobre cualquier copia: si una lectura atrasada (réplica
+     * o caché de otra instancia) trae un registro ya borrado, no se vuelve a
+     * escribir. Sin esto, el guardado de una colección resucitaba filas que el
+     * DELETE acababa de quitar. */
+    const lapidas = (obj && obj._tombstones && typeof obj._tombstones === 'object') ? obj._tombstones : {};
+    for (const [key, row] of [...seenRows]) {
+      const lista = Array.isArray(lapidas[row.collection]) ? lapidas[row.collection] : null;
+      if (lista && lista.map(String).includes(String(row.doc_id))) seenRows.delete(key);
     }
     // Auditoría: se compacta antes de hashear/subir (nunca fotos completas).
     for (const [key, row] of seenRows) {
@@ -554,15 +669,29 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
         const key = r.collection + '∅' + r.doc_id;
         seen.add(key);
         if (pendingHash.has(key)) savedHash.set(key, pendingHash.get(key));
+        if (r.collection === TOMBSTONE_COLLECTION) {
+          lapidaAt.set(String(r.doc_id), Number(r.data && r.data.at) || 0);
+        }
         if (r.collection === 'auditoria') auditSavedIds.add(key);
       });
+    }
+    /* El mapa antiguo (una sola fila `__object__`) ya quedó migrado a filas
+     * propias: se retira para que una lectura atrasada no reinyecte ids
+     * viejos encima de las lápidas nuevas. Best-effort, una sola vez. */
+    if (lapidaLegadoPendiente && wanted.has(TOMBSTONE_COLLECTION)) {
+      try {
+        await sb.from('documents').delete()
+          .eq('collection', TOMBSTONE_COLLECTION).eq('doc_id', '__object__');
+      } catch (e) { /* best-effort: la próxima lectura lo reintenta */ }
+      lapidaLegadoPendiente = false;
     }
     // La auditoría ya guardada nunca se considera "borrable": sus claves
     // cuentan como presentes aunque no se hayan re-subido en este lote.
     auditSavedIds.forEach((k) => seen.add(k));
     // Nota: el stale-delete solo corre para colecciones array/objeto normales;
     // auditoría (append-only) queda fuera.
-    const touched = [...wanted].filter((c) => c !== 'users' && c !== 'auditoria');
+    const touched = [...wanted].filter(
+      (c) => c !== 'users' && c !== 'auditoria' && c !== TOMBSTONE_COLLECTION);
     if (touched.length) {
       try {
         /* Paginado: PostgREST devuelve como mucho 1000 filas por consulta. Sin
@@ -627,7 +756,7 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
       }
     }
     // Ticker realtime entre PCs (ver touchVersions): avisa qué cambió.
-    const bump = [...wanted].filter((c) => c && c !== 'auditoria');
+    const bump = [...wanted].filter((c) => c && c !== 'auditoria' && c !== TOMBSTONE_COLLECTION);
     if (bump.length) {
       try { await touchVersions(bump); } catch (e) { /* solo aviso */ }
     }
@@ -772,7 +901,17 @@ function createSupabaseAdapter({ url, serviceKey, uploadsDir }) {
       if (error) throw new Error('Supabase storage list: ' + error.message);
       return (data || []).some((f) => f.name === name && (f.metadata?.size ?? 1) > 0);
     },
+    /* Purga de archivos huérfanos al borrar un registro (ver DELETE /api/media). */
+    async removeObjects(paths) {
+      const lista = (paths || []).map(String)
+        .filter((p) => p && !p.includes('..')).slice(0, 100);
+      if (!lista.length) return 0;
+      const { error } = await withTimeout(
+        sb.storage.from(MEDIA_BUCKET).remove(lista), 'storage:remove', 15000);
+      if (error) throw new Error('Supabase storage remove: ' + error.message);
+      return lista.length;
+    },
   };
 }
 
-module.exports = { createSupabaseAdapter };
+module.exports = { createSupabaseAdapter, lapidasDesdeFilas, TOMBSTONE_COLLECTION };

@@ -439,6 +439,13 @@
   }
   /* Consulta síncrona para el legacy (ensureDbDefaults no puede esperar a IndexedDB). */
   window.__bbIsDeleted = isDeleted;
+  /* Id local único para registros que nacen sin id: ms × 1000 + contador (ver
+   * store.js). Antes era ms + aleatorio(1000): dos registros del mismo ms
+   * podían compartir id y uno sobreescribía al otro en el servidor. */
+  function mintId() {
+    if (typeof window.__bbNewId === 'function') return window.__bbNewId();
+    return Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  }
   function markDeleted(col, id) {
     if (id === undefined || id === null) return;
     var m = loadDeleted();
@@ -658,7 +665,7 @@ if (x && x.id !== undefined && !have[String(x.id)] && !wasOnServer[String(x.id)]
     // id local aquí mismo para que el diff los vea y el servidor los cree.
     let minted = false;
     for (const u of local) {
-      if (u.id === undefined || u.id === null || u.id === '') { u.id = Date.now() + Math.floor(Math.random() * 1000); minted = true; }
+      if (u.id === undefined || u.id === null || u.id === '') { u.id = mintId(); minted = true; }
     }
     if (minted) { try { window.saveDB && window.saveDB.__syncWrapped ? null : null; } catch (e) {} }
     for (const u of local) {
@@ -783,7 +790,7 @@ if (x && x.id !== undefined && !have[String(x.id)] && !wasOnServer[String(x.id)]
     // Arrays: igual que users: registros sin id se acuñan para el diff.
     for (const rec of local) {
       if (!rec) continue;
-      if (rec.id === undefined || rec.id === null || rec.id === '') rec.id = Date.now() + Math.floor(Math.random() * 1000);
+      if (rec.id === undefined || rec.id === null || rec.id === '') rec.id = mintId();
     }
     const oldMap = byIdMap(old);
     const seen = {};
@@ -888,6 +895,23 @@ if (x && x.id !== undefined && !have[String(x.id)] && !wasOnServer[String(x.id)]
     return true;
   }
   window.borrarExplicito = borrarExplicito;
+
+  /* Purga del Storage los archivos de un registro borrado (foto, evidencia,
+   * póliza, adjuntos). Sin esto, el DELETE quitaba la fila y el archivo
+   * quedaba para siempre en el bucket. Best-effort: un archivo ya borrado o
+   * una URL externa no bloquean el borrado. */
+  async function purgarArchivos(urls) {
+    if (!Array.isArray(urls) || !urls.length) return 0;
+    var hechos = 0;
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        await send('DELETE', '/api/media', { url: urls[i] });
+        hechos++;
+      } catch (e) { /* sin sesión, ya borrado o archivo ajeno: se ignora */ }
+    }
+    return hechos;
+  }
+  window.__bbPurgarArchivos = purgarArchivos;
 
   async function pushNow() {
     if (Date.now() < quotaPauseUntil) { retrySoon(quotaPauseUntil - Date.now()); return; }

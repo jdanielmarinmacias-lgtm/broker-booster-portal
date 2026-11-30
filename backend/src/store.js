@@ -139,17 +139,18 @@ function createStore(adapter) {
     async persistCollections(names) {
       let list = (names || []).filter(Boolean);
       for (const col of list) markCollection(col);
-      if (list.includes('auditoria')) {
-        if (typeof adapter.pushAudit === 'function') {
-          if (!auditSeen) hydrateAudit();
-          const col = Array.isArray(cache.auditoria) ? cache.auditoria : [];
-          const nuevas = col.filter((e) => e && !auditSeen.has(String(e.id)));
-          for (const e of nuevas.slice(-50)) {
-            try {
-              await adapter.pushAudit(e);
-              auditSeen.add(String(e.id));
-            } catch (err) { /* la auditoría jamás rompe el guardado */ }
-          }
+      /* Solo se descarta `auditoria` del guardado completo si el adaptador la
+       * escribe entrada por entrada (Supabase). Sin pushAudit (json/memory)
+       * descartarla la perdía en silencio: ningún borrado quedaba auditado. */
+      if (list.includes('auditoria') && typeof adapter.pushAudit === 'function') {
+        if (!auditSeen) hydrateAudit();
+        const col = Array.isArray(cache.auditoria) ? cache.auditoria : [];
+        const nuevas = col.filter((e) => e && !auditSeen.has(String(e.id)));
+        for (const e of nuevas.slice(-50)) {
+          try {
+            await adapter.pushAudit(e);
+            auditSeen.add(String(e.id));
+          } catch (err) { /* la auditoría jamás rompe el guardado */ }
         }
         list = list.filter((n) => n !== 'auditoria');
       }
