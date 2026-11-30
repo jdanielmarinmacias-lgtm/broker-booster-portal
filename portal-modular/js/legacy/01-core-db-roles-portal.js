@@ -4724,6 +4724,72 @@ function borrarPublicidad(id){
         function cotDB(){ if(!Array.isArray(db.cotizaciones)) { db.cotizaciones = []; saveDB(); } return db.cotizaciones; }
         function cotEsSolicitante(){ return hasRole(currentUser, ['agente_agencia','agente_desarrollo']); }
         function cotEsProcesador(){ return hasRole(currentUser, ['agencia','admin','gm','desarrollador']); }
+        /* ===== Borrado y auditoría (Cotizaciones y Emisiones) =====
+         * GM/admin/desarrollador borran cualquier solicitud; la agencia solo las
+         * creadas por los agentes de su equipo (o por ella misma). El borrado se
+         * replica al servidor con borrarExplicito (lápida + DELETE) y queda en
+         * la auditoría de la sección. */
+        function cotIdsMiAgencia(){
+            const ids = new Set([String(currentUser.id)]);
+            (db.users||[]).forEach(x=>{
+                if(!x) return;
+                if(String(x.agenciaId)===String(currentUser.id) || String(x.parentId)===String(currentUser.id) || String(x.agencia)===String(currentUser.id) || String(x.createdBy)===String(currentUser.id)) ids.add(String(x.id));
+            });
+            return ids;
+        }
+        function cotPuedeEliminar(s){
+            if(!s) return false;
+            if(cotPuedeConfigurar()) return true;
+            if(hasRole(currentUser, ['agencia'])){
+                const ids = cotIdsMiAgencia();
+                const autor = (s.creadoPor && s.creadoPor.id !== undefined) ? s.creadoPor.id : s.creadoPor;
+                return ids.has(String(autor));
+            }
+            return false;
+        }
+        function cotEliminar(id){
+            const s = cotDB().find(x=>String(x.id)===String(id));
+            if(!s) return;
+            if(!cotPuedeEliminar(s)){ showToast('Solo GM, admin o desarrollador pueden borrar cualquier solicitud; la agencia solo las de sus agentes','warning'); return; }
+            const cliente = (s.cliente && s.cliente.nombre) || 'cliente';
+            if(!confirm('¿Eliminar la solicitud '+s.id+' de '+cliente+'? Se borrarán checklist, documentos, chat y avisos. No se puede deshacer.')) return;
+            db.cotizaciones = cotDB().filter(x=>String(x.id)!==String(id));
+            db.auditoria = db.auditoria||[];
+            db.auditoria.push({id:Date.now(), tipo:'borrado_cotizacion', cotizacionId:s.id, usuarioId:currentUser.id, usuarioNombre:currentUser.name, rol:(currentUser.role||''), fecha:new Date().toISOString(), antes:{id:s.id, cliente, ramo:s.ramoNombre, compania:s.compania, estado:s.estado, creadoPor:s.creadoPor}, despues:null});
+            cmLog('Cotizaciones y Emisiones','Eliminar solicitud', s.id+' · '+cliente+' · '+(s.ramoNombre||'')+' · '+(s.estado||''));
+            saveDB();
+            // Servidor: sin el DELETE la copia de otro equipo la resucitaba.
+            if(window.borrarExplicito) window.borrarExplicito('cotizaciones', s.id);
+            if(window.cotModalId===id) window.cotModalId = null;
+            closeModal();
+            showToast('Solicitud eliminada','success');
+            render();
+        }
+        function cotVerAuditoria(){
+            const logs = (((db.settings && db.settings.auditoriaContenido) || [])
+                .filter(l => String(l.seccion||'') === 'Cotizaciones y Emisiones')).slice(0, 120);
+            const filas = logs.map(l => '<tr class="border-t border-slate-100">'
+                + '<td class="p-2 whitespace-nowrap text-slate-500">'+new Date(l.fecha).toLocaleString('es-MX',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})+'</td>'
+                + '<td class="p-2">'+escapeHTML(l.usuario||'—')+'</td>'
+                + '<td class="p-2 font-medium text-slate-700">'+escapeHTML(l.accion||'')+'</td>'
+                + '<td class="p-2 text-slate-500">'+escapeHTML(l.detalle||'')+'</td></tr>').join('')
+                || '<tr><td colspan="4" class="p-8 text-center text-slate-400">Sin movimientos registrados todavía.</td></tr>';
+            showModal(`<div class="p-6 max-w-3xl w-full">
+                <div class="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                        <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-clipboard-list text-emerald-600"></i> Auditoría · Cotizaciones y Emisiones</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">Solicitudes creadas, procesadas y eliminadas (${logs.length} movimientos).</p>
+                    </div>
+                    <button aria-label="Cerrar" data-bx-click="a176" class="text-slate-400 hover:text-slate-700"><i class="fas fa-times text-lg"></i></button>
+                </div>
+                <div class="max-h-[65vh] overflow-auto border border-slate-200 rounded-xl">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 text-left text-slate-600"><tr><th class="p-2 font-medium">Fecha</th><th class="p-2 font-medium">Usuario</th><th class="p-2 font-medium">Acción</th><th class="p-2 font-medium">Detalle</th></tr></thead>
+                        <tbody>${filas}</tbody>
+                    </table>
+                </div>
+            </div>`);
+        }
         function cotUsuario(id){ const u=(db.users||[]).find(x=>String(x.id)===String(id)); return u ? u.name : 'Usuario'; }
         function cotFolioN(){ const y=new Date().getFullYear(); const n=cotDB().length+1; return 'COT-'+y+'-'+String(n).padStart(4,'0'); }
         function cotRamo(id){ return COT_RAMOS.find(r=>r.id===id) || {nombre:id, sla:48, icon:'fa-file-signature', colectivo:false, edad:[18,85]}; }
@@ -4903,6 +4969,7 @@ function borrarPublicidad(id){
                         <button data-bx-click="a132" class="px-4 py-2.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-sm font-bold hover:bg-amber-200"><i class="fas fa-calculator mr-1.5 text-amber-700"></i> Simuladores por Ramo</button>
                         ${cotEsProcesador() ? `<button data-bx-click="a133" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200"><i class="fas fa-chart-bar mr-1"></i> Analítica</button>` : ''}
                         ${cotPuedeConfigurar() ? `<button data-bx-click="a134" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200"><i class="fas fa-sliders mr-1"></i> Configurar</button>` : ''}
+                        ${hasRole(currentUser, ['gm','admin','desarrollador','agencia'])?`<button ${bxOn('click','cotVerAuditoria')} class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200"><i class="fas fa-clipboard-list mr-1"></i> Auditoría</button>`:''}
                         <button data-bx-click="a135" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 shadow"><i class="fas fa-plus mr-1"></i> Nueva solicitud</button>
                     </div>
                 </div>
@@ -4995,8 +5062,10 @@ function borrarPublicidad(id){
         function cotCambiarEstadoKanban(id, nuevoEstado){
             const s = cotDB().find(x => x.id === id);
             if(!s) return;
+            const anterior = s.estado;
             s.estado = nuevoEstado;
             s.estadoDesde = new Date().toISOString();
+            cmLog('Cotizaciones y Emisiones','Cambio de estado', s.id+' · '+anterior+' → '+nuevoEstado);
             saveDB();
             showToast('Folio ' + id + ' movido a ' + (COT_ESTADO_LABEL[nuevoEstado] || nuevoEstado), 'success');
             render();
@@ -5571,6 +5640,7 @@ function borrarPublicidad(id){
                         };
                         cotDB().unshift(s);
                         s.chat.push({de:{id:currentUser.id, nombre:'Sistema', rol:'sistema'}, texto:'Solicitud creada por '+(currentUser.name||currentUser.username)+'.', fecha:Date.now(), sistema:true});
+                        cmLog('Cotizaciones y Emisiones','Nueva solicitud', s.id+' · '+s.cliente.nombre+' · '+s.ramoNombre+' · '+(s.compania||''));
                         notificarNuevoTramite('cot', '📄 Nueva solicitud de cotización '+s.id+' ('+s.ramoNombre+'): '+s.cliente.nombre+' · por '+(currentUser.name||currentUser.username));
                         try{ if(Array.isArray(db.notifications)) db.notifications.unshift({id:'notif-cot-'+Date.now(), userId:currentUser.id, type:'cotizacion', mensaje:'Solicitud '+s.id+' enviada al equipo de cotización', fecha:new Date().toISOString(), read:false}); }catch(e){}
                         saveDB();
@@ -6142,7 +6212,10 @@ function borrarPublicidad(id){
                     <div class="flex items-start justify-between gap-3">
                         <div><div class="flex items-center gap-2 flex-wrap"><h3 class="text-lg font-bold text-slate-800">${s.id}</h3><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${COT_ESTADO_COLOR[s.estado]}">${COT_ESTADO_LABEL[s.estado]||s.estado}</span></div>
                         <p class="text-sm text-slate-500 mt-0.5"><i class="fas ${r.icon} text-emerald-600 mr-1"></i>${escapeHTML(s.ramoNombre)} · ${escapeHTML(s.compania)}</p></div>
-                        <button aria-label="Cerrar" data-bx-click="a176" class="text-slate-400 hover:text-slate-700"><i class="fas fa-times text-lg"></i></button>
+                        <div class="flex items-center gap-2 shrink-0">
+                            ${cotPuedeEliminar(s)?`<button ${bxOn('click','cotEliminar',[s.id])} class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold" title="Eliminar solicitud"><i class="fas fa-trash mr-1"></i>Eliminar</button>`:''}
+                            <button aria-label="Cerrar" data-bx-click="a176" class="text-slate-400 hover:text-slate-700"><i class="fas fa-times text-lg"></i></button>
+                        </div>
                     </div>
                     <div class="flex gap-1 mt-4">${tabs.map(t=>`<button data-bx-click="a177" data-p0="${bxE(function(){return s.id})}" data-p1="${bxE(function(){return t[0]})}" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${window.cotModalTab===t[0]?'bg-slate-900 text-white':'bg-slate-100 text-slate-600 hover:bg-slate-200'}"><i class="fas ${t[2]} mr-1"></i>${t[1]}</button>`).join('')}</div>
                 </div>
@@ -6254,6 +6327,7 @@ function borrarPublicidad(id){
             const s = cotDB().find(x=>x.id===id); if(!s) return;
             s.asignadoA = {id:currentUser.id, nombre:currentUser.name||currentUser.username};
             s.estado = 'revision'; s.estadoDesde = new Date().toISOString();
+            cmLog('Cotizaciones y Emisiones','Solicitud tomada', s.id+' por '+(currentUser.name||currentUser.username));
             s.chat.push({de:{id:currentUser.id, nombre:'Sistema', rol:'sistema'}, texto:'Tomada por '+(currentUser.name||currentUser.username)+'. En revisión.', fecha:Date.now(), sistema:true});
             saveDB(); showToast('Solicitud '+s.id+' asignada a ti', 'success'); cotAbrir(id,'resumen'); updateBadgeCotizaciones();
         }
@@ -6262,6 +6336,7 @@ function borrarPublicidad(id){
             const nota = prompt('¿Qué debe aclarar o corregir el agente?');
             if(!nota) return;
             s.estado = 'aclaracion'; s.estadoDesde = new Date().toISOString();
+            cmLog('Cotizaciones y Emisiones','Aclaración solicitada', s.id+' · '+nota.slice(0,80));
             s.chat.push({de:{id:currentUser.id, nombre:currentUser.name||currentUser.username, rol:currentUser.role}, texto:'⚠️ Aclaración requerida: '+nota, fecha:Date.now()});
             saveDB(); showToast('Aclaración pedida al agente', 'info'); cotAbrir(id,'chat');
         }
@@ -6270,6 +6345,7 @@ function borrarPublicidad(id){
             const nota = prompt('Motivo del rechazo:');
             if(!nota) return;
             s.estado = 'rechazada'; s.estadoDesde = new Date().toISOString();
+            cmLog('Cotizaciones y Emisiones','Solicitud rechazada', s.id+' · '+nota.slice(0,80));
             s.chat.push({de:{id:currentUser.id, nombre:'Sistema', rol:'sistema'}, texto:'Solicitud rechazada por '+(currentUser.name||currentUser.username)+'. Motivo: '+nota, fecha:Date.now(), sistema:true});
             saveDB(); cotCerrarModal(); showToast('Solicitud '+s.id+' rechazada', 'info'); render();
         }

@@ -1321,11 +1321,20 @@ function sinProgreso(estado){
 function sinPuedeTodo(){
     return ['gm','desarrollador','admin'].includes((currentUser.role||'').toLowerCase());
 }
+// Borrado de expedientes: GM/admin/desarrollador borran CUALQUIERA; la agencia
+// solo los de los agentes de su equipo (incluida ella misma). El agente no borra.
+function sinPuedeEliminar(s){
+    if(!s) return false;
+    if(sinPuedeTodo()) return true;
+    const rol = (currentUser.role||'').toLowerCase();
+    if(rol==='agencia') return sinIdsMiAgencia().has(String(s.agenteId));
+    return false;
+}
 function sinIdsMiAgencia(){
     const u = currentUser;
     const ids = new Set([String(u.id)]);
     (db.users||[]).forEach(x=>{
-        if(String(x.agenciaId)===String(u.id) || String(x.parentId)===String(u.id) || String(x.agencia)===String(u.id)) ids.add(String(x.id));
+        if(String(x.agenciaId)===String(u.id) || String(x.parentId)===String(u.id) || String(x.agencia)===String(u.id) || String(x.createdBy)===String(u.id)) ids.add(String(x.id));
     });
     return ids;
 }
@@ -1457,6 +1466,7 @@ function renderSiniestros(){
             </div>
             <div class="flex gap-2">
                 ${esGMRol?`<button data-bx-click="a463" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium"><i class="fas fa-building mr-1"></i> Compañías</button>`:''}
+                ${['gm','admin','desarrollador','agencia'].includes((currentUser.role||'').toLowerCase())?`<button ${bxOn('click','sinVerAuditoria')} class="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg text-sm font-medium"><i class="fas fa-clipboard-list mr-1"></i> Auditoría</button>`:''}
                 <button data-bx-click="a464" class="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-sm font-medium shadow-sm"><i class="fas fa-file-circle-plus mr-1"></i> Reportar siniestro</button>
                 <button data-bx-click="a465" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-sm font-medium shadow-sm"><i class="fas fa-file-circle-xmark mr-1"></i> Solicitar cancelación</button>
             </div>
@@ -1752,7 +1762,10 @@ function sinDetalle(id){
                     ${s.motivoCancelacion?`<p class="text-xs text-slate-500 mt-0.5"><i class="fas fa-circle-question mr-1"></i>Motivo: ${escapeHTML(s.motivoCancelacion)}</p>`:''}
                     ${cliente&&cliente.whatsapp?`<p class="text-xs text-slate-500 mt-0.5"><i class="fab fa-whatsapp text-emerald-600 mr-1"></i>${escapeHTML(cliente.whatsapp)}</p>`:''}
                 </div>
-                <button data-bx-click="a1" class="text-slate-400 hover:text-slate-600" title="Cerrar"><i class="fas fa-times text-lg"></i></button>
+                <div class="flex items-center gap-2 shrink-0">
+                    ${sinPuedeEliminar(s)?`<button ${bxOn('click','sinEliminar',[s.id])} class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold" title="Eliminar expediente"><i class="fas fa-trash mr-1"></i>Eliminar</button>`:''}
+                    <button data-bx-click="a1" class="text-slate-400 hover:text-slate-600" title="Cerrar"><i class="fas fa-times text-lg"></i></button>
+                </div>
             </div>
             ${s.descripcion?`<div class="bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm text-slate-700 mb-4"><b>Descripción:</b> ${escapeHTML(s.descripcion)}</div>`:''}
             ${!cerrado && editarHabilitado ? `
@@ -1967,18 +1980,55 @@ function sinDesdeCliente(clienteId, tipo){
     sinNuevo(t);
     setTimeout(()=>{ const sel = document.getElementById('sin-cliente'); if(sel) sel.value = String(clienteId); },60);
 }
+function sinVerAuditoria(){
+    const logs = (((db.settings && db.settings.auditoriaContenido) || [])
+        .filter(l => String(l.seccion||'') === 'Siniestros y Cancelaciones')).slice(0, 120);
+    const filas = logs.map(l => `<tr class="border-t border-slate-100">
+        <td class="p-2 whitespace-nowrap text-slate-500">${new Date(l.fecha).toLocaleString('es-MX',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</td>
+        <td class="p-2">${escapeHTML(l.usuario||'—')}</td>
+        <td class="p-2 font-medium text-slate-700">${escapeHTML(l.accion||'')}</td>
+        <td class="p-2 text-slate-500">${escapeHTML(l.detalle||'')}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="p-8 text-center text-slate-400">Sin movimientos registrados todavía.</td></tr>';
+    showModal(`<div class="p-6 max-w-3xl w-full">
+        <div class="flex items-start justify-between gap-3 mb-4">
+            <div>
+                <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-clipboard-list text-indigo-600"></i> Auditoría · Siniestros y Cancelaciones</h3>
+                <p class="text-xs text-slate-500 mt-0.5">Altas, cambios de estado, notas, mensajes y bajas de expedientes (${logs.length} movimientos).</p>
+            </div>
+            <button data-bx-click="a1" class="text-slate-400 hover:text-slate-600" title="Cerrar"><i class="fas fa-times text-lg"></i></button>
+        </div>
+        <div class="max-h-[65vh] overflow-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-xs">
+                <thead class="bg-slate-50 text-left text-slate-600"><tr><th class="p-2 font-medium">Fecha</th><th class="p-2 font-medium">Usuario</th><th class="p-2 font-medium">Acción</th><th class="p-2 font-medium">Detalle</th></tr></thead>
+                <tbody>${filas}</tbody>
+            </table>
+        </div>
+    </div>`);
+}
 function sinEliminar(id){
-    const rol = (currentUser.role||'').toLowerCase();
-    if(rol!=='gm' && rol!=='admin'){ showToast('Solo GM/admin puede eliminar expedientes','warning'); return; }
-    if(!confirm('¿Eliminar este expediente y sus avisos? El cliente NO se borra.')) return;
     const s = sinDB().find(x=>String(x.id)===String(id));
     if(!s) return;
+    if(!sinPuedeEliminar(s)){
+        showToast('Solo GM, admin o desarrollador pueden borrar cualquier expediente; la agencia solo los de sus agentes','warning');
+        return;
+    }
+    const etiqueta = (s.tipo==='cancelacion'?'cancelación':'siniestro')+' de '+s.clienteNombre+' ('+s.poliza+')';
+    if(!confirm('¿Eliminar el expediente de '+etiqueta+' y sus avisos? El cliente NO se borra. Esta acción no se puede deshacer.')) return;
     db.siniestros = sinDB().filter(x=>String(x.id)!==String(id));
+    const avisosFuera = (Array.isArray(db.notifications)?db.notifications:[]).filter(n=>sinNotificacionDeExpediente(n,s));
     if(Array.isArray(db.notifications)) db.notifications = db.notifications.filter(n=>!sinNotificacionDeExpediente(n,s));
     sinOlvidarChecks([s.id]);
     sinActualizarSnapshot();
-    cmLog('Siniestros y Cancelaciones','Eliminar expediente', s.clienteNombre+' ('+s.poliza+')');
+    db.auditoria = db.auditoria||[];
+    db.auditoria.push({id:Date.now(), tipo:'borrado_siniestro', siniestroId:s.id, usuarioId:currentUser.id, usuarioNombre:currentUser.name, rol:(currentUser.role||''), fecha:new Date().toISOString(), antes:{id:s.id, tipo:s.tipo, cliente:s.clienteNombre, poliza:s.poliza, agenteId:s.agenteId, agenteNombre:s.agenteNombre, estado:s.estado}, despues:null});
+    cmLog('Siniestros y Cancelaciones','Eliminar expediente', etiqueta);
     saveDB();
+    // Servidor: el expediente y sus avisos se borran de verdad (lápida + DELETE),
+    // no solo de esta copia local. Sin esto volvían a aparecer al sincronizar.
+    if(window.borrarExplicito){
+        window.borrarExplicito('siniestros', s.id);
+        avisosFuera.forEach(n=>window.borrarExplicito('notifications', n.id));
+    }
     closeModal();
     showToast('Expediente y avisos eliminados','success');
     render();

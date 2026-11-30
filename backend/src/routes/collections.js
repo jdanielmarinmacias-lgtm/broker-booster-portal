@@ -151,6 +151,34 @@ function esRegistroAjeno(collection, rec, user) {
 }
 const canReadAll = (user) => FULL_READ_ROLES.includes(String((user && user.role) || '').toLowerCase());
 
+/* Cotizaciones y siniestros: la dirección (admin/GM/desarrollador) borra
+ * cualquiera; la agencia solo los registros de los agentes de su equipo; el
+ * resto, solo los propios. La UI ya lo limita, pero la API es la que manda:
+ * sin esto un DELETE manual borraba el trámite de cualquier otro equipo. */
+const TRAMITES_CON_AUTOR = new Set(['cotizaciones', 'siniestros']);
+function autorDeTramite(collection, rec) {
+  if (!rec || typeof rec !== 'object') return '';
+  const creador = rec.creadoPor && typeof rec.creadoPor === 'object' ? rec.creadoPor.id : rec.creadoPor;
+  const campos = collection === 'cotizaciones'
+    ? [rec.agenteId, rec.agente, rec.usuarioId, creador]
+    : [rec.agenteId, rec.usuarioId, creador];
+  const id = campos.find((v) => v !== undefined && v !== null && v !== '');
+  return id === undefined ? '' : String(id);
+}
+function idsDelEquipo(root, user) {
+  const ids = new Set([String(user && user.id)]);
+  (Array.isArray(root.users) ? root.users : []).forEach((u) => {
+    if (!u) return;
+    if (String(u.agenciaId) === String(user.id)
+      || String(u.parentId) === String(user.id)
+      || String(u.agencia) === String(user.id)
+      || String(u.createdBy) === String(user.id)) {
+      ids.add(String(u.id));
+    }
+  });
+  return ids;
+}
+
 /* Objetos privados por usuario (prospectos/expedientesProspectos se guardan
  * como { [userId]: datos }). Antes, a quien no era staff se le devolvía 403 en
  * la LECTURA: su propio expediente quedaba en el servidor pero nunca volvía
@@ -846,6 +874,21 @@ module.exports = (store, config) => {
         db.audit(data, `borrado_${collection}`, req.user, { clave: id });
         await store.persistCollections([collection, 'auditoria']);
         return res.json({ ok: true });
+      }
+      /* Quién puede borrar un trámite (cotización / siniestro): la dirección
+       * siempre, el autor lo suyo y la agencia lo de sus agentes. */
+      if (TRAMITES_CON_AUTOR.has(collection)) {
+        const rec = (data[collection] || []).find((x) => x && String(x.id) === String(id));
+        if (rec) {
+          const autor = autorDeTramite(collection, rec);
+          const rol = String((req.user && req.user.role) || '').toLowerCase();
+          const direccion = roles.hasRole(req.user, ['admin', 'gm', 'desarrollador']);
+          const propio = !!autor && autor === String(req.user.id);
+          const deMiAgencia = rol === 'agencia' && idsDelEquipo(data, req.user).has(autor);
+          if (!direccion && !propio && !deMiAgencia) {
+            return res.status(403).json({ ok: false, error: 'Solo puedes borrar registros propios o de tus agentes' });
+          }
+        }
       }
       /* Chat del aula: el tutor puede limpiar mensajes al borrar su grupo; el
        * alumno solo los propios. Sin esto, cualquiera borraba el chat ajeno. */
