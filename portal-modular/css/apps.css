@@ -135,6 +135,7 @@
 
 .apps-card-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -143,11 +144,16 @@
   border-top: 1px solid #f1f5f9;
 }
 
+/* Tres botones no caben en una tarjeta estrecha: la fila se parte dentro del
+ * pie en vez de desbordar el borde de la tarjeta. */
 .apps-card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 7px;
-  flex-shrink: 0;
+  min-width: 0;
+  margin-left: auto;
 }
 
 .apps-edit {
@@ -263,8 +269,7 @@
   .apps-head h1 { font-size: 23px; }
   .apps-grid { grid-template-columns: 1fr; }
   .apps-card { padding: 17px; }
-  .apps-card-foot { flex-wrap: wrap; }
-  .apps-card-actions { width: 100%; justify-content: space-between; }
+  .apps-card-actions { width: 100%; justify-content: flex-start; }
 }
 
 /* Formulario para agregar apps */
